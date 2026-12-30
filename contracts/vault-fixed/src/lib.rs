@@ -15,14 +15,9 @@ const BUMP_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
 const BUMP_TO: u32 = 120 * DAY_IN_LEDGERS;
 
 fn bump_instance_and_code(env: &Env) {
-    env.storage()
-        .instance()
-        .extend_ttl(BUMP_THRESHOLD, BUMP_TO);
-    env.deployer().extend_ttl_for_code(
-        env.current_contract_address(),
-        BUMP_THRESHOLD,
-        BUMP_TO,
-    );
+    env.storage().instance().extend_ttl(BUMP_THRESHOLD, BUMP_TO);
+    env.deployer()
+        .extend_ttl_for_code(env.current_contract_address(), BUMP_THRESHOLD, BUMP_TO);
 }
 
 #[contract]

@@ -1,4 +1,4 @@
-.PHONY: test demo build ui
+.PHONY: test demo build ui check verify
 
 test:
 	cargo test --workspace
@@ -11,3 +11,9 @@ build:
 
 ui:
 	cd app && npm install && npm run dev
+
+verify:
+	./scripts/verify-testnet.sh
+
+check:
+	./scripts/check.sh

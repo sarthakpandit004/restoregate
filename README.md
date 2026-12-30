@@ -1,62 +1,59 @@
 # RestoreGate
 
-RestoreGate is a Soroban test harness for a documented false pass: after a persistent entry expires, a unit test can still withdraw successfully because the SDK test host restores the archived entry on the next touch. On the network, that same call fails unless the transaction lists the archived entry in its restore list.
+RestoreGate fails a Soroban unit test when persistent state is archived. The SDK test host would restore that entry on the next touch. The network would reject the same call unless the restore list includes the archived entry.
 
-The harness reads `live_until` from the host storage map. That read does not restore anything. `get_ttl` does restore an expired persistent entry, so a test that checks TTL after moving the ledger can miss the archive.
-
-## What it does
-
-1. `vault-buggy` stores shares in persistent storage and never extends TTL.
-2. `vault-fixed` is the same vault, plus TTL extension on the share record, instance, and code.
-3. RestoreGate deposits, advances the ledger past the share TTL, then:
-   - shows the naive withdraw assertion still passing on the test host
-   - fails the restore-gate scan because the share entry is archived
-4. The fixed vault survives the same ledger jump.
-
-## Honest testnet limit
-
-On 2026-12-30, `stellar network settings --network testnet` reported:
-
-- `min_persistent_ttl`: 120960 ledgers (about 7 days)
-- `min_temporary_ttl`: 720 ledgers
-- `max_entry_ttl`: 3110400 ledgers
-
-A live persistent entry cannot expire on testnet before the Full Orbit deadline. The expiry demo is local: the test host ledger is advanced past `live_until`. Testnet is used to deploy both vaults and record real deposit and withdraw transactions. This repository does not claim a live testnet persistent expiry.
+**Who it is for:** Soroban contract authors whose unit tests still pass after persistent expiry.
 
 ## Testnet
 
+These vaults are live on Stellar testnet. The hashes prove deposit and withdraw while the entries are still live. They do not prove a live persistent expiry.
+
+| Vault | Contract ID | Deposit | Withdraw |
+| --- | --- | --- | --- |
+| vault-buggy | [`CB5K4TIQTRA6TCC2HQUS4AZICNPEGODCMUZTRJFSUBBW2MAJWSHSE3T7`](https://stellar.expert/explorer/testnet/contract/CB5K4TIQTRA6TCC2HQUS4AZICNPEGODCMUZTRJFSUBBW2MAJWSHSE3T7) | [`977cf691266b37174fdc45224a2378d61d479e8c1c56ba0a6d55b0dd2c1a1fcc`](https://stellar.expert/explorer/testnet/tx/977cf691266b37174fdc45224a2378d61d479e8c1c56ba0a6d55b0dd2c1a1fcc) | [`0fada8cadb45291d8d5fbf1080085c65d8c3f1cf97eb6c225faf00003ca21002`](https://stellar.expert/explorer/testnet/tx/0fada8cadb45291d8d5fbf1080085c65d8c3f1cf97eb6c225faf00003ca21002) |
+| vault-fixed | [`CA2JZMIOD5EBYSOZ6INKOYIJFGTNB2IBWRAIC2R23ZSCXNIKHV2RB7C3`](https://stellar.expert/explorer/testnet/contract/CA2JZMIOD5EBYSOZ6INKOYIJFGTNB2IBWRAIC2R23ZSCXNIKHV2RB7C3) | [`10ed81271de0d31557377526ed07fbd5529bef06987cac7f517f71f1bf84246f`](https://stellar.expert/explorer/testnet/tx/10ed81271de0d31557377526ed07fbd5529bef06987cac7f517f71f1bf84246f) | [`27959b0d3b1c3e54e13f79e09dc8eb88c5592035f5b91710c7c6058abd6bf84d`](https://stellar.expert/explorer/testnet/tx/27959b0d3b1c3e54e13f79e09dc8eb88c5592035f5b91710c7c6058abd6bf84d) |
+
 Account: `GAIPTTXKEDXVVJXWCTYJSKJCNJ67OYG2FPLXEFZ3BDVGNP7SUZUSIJPH`
 
-| Vault | Contract ID |
-| --- | --- |
-| vault-buggy | `CB5K4TIQTRA6TCC2HQUS4AZICNPEGODCMUZTRJFSUBBW2MAJWSHSE3T7` |
-| vault-fixed | `CA2JZMIOD5EBYSOZ6INKOYIJFGTNB2IBWRAIC2R23ZSCXNIKHV2RB7C3` |
+Full hashes, upload/deploy transactions, and Wasm hashes: [`evidence/testnet.json`](evidence/testnet.json). Re-check with `./scripts/verify-testnet.sh`.
 
-Hashes are in [`evidence/testnet.json`](evidence/testnet.json). Each hash was confirmed successful on Horizon testnet.
-
-## How to run
-
-Requirements: Rust 1.101, `wasm32v1-none`, Stellar CLI 30, Node 20+.
+## Run
 
 ```bash
 cargo test --workspace
-cargo run -p restoregate -- demo --out evidence/demo-report.json
-stellar contract build
-cd app && npm install && npm run dev
+cargo run -p restoregate -- demo
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The UI reads the recorded demo report and the testnet evidence.
+Requirements: Rust stable and the `wasm32v1-none` target. No environment variables or secrets.
 
-To deploy again after a testnet reset:
+Expected results from the three core tests:
 
-```bash
-stellar keys generate restoregate --network testnet --fund
-./scripts/deploy-testnet.sh
+- `naive_withdraw_passes_after_persistent_expiry` **passes**. After the share TTL expires, `withdraw(400)` still returns `600` on the test host.
+- `restoregate_fails_before_the_silent_restore` **fails the archived share**. `assert_restore_gate` errors because the share entry is archived.
+- `get_ttl_after_expiry_hides_the_archive` **passes as a trap**. A scan before `get_ttl` sees the archive. After `get_ttl`, the entry is restored and a later scan no longer sees it.
+
+`restoregate demo` prints a JSON report. For `vault-buggy`, `naive_test_passed` is `true` and `restoregate_passed` is `false`. For `vault-fixed`, both are `true`. The `get_ttl` step is marked `"passed": false` because that read hides the archive.
+
+Use the gate in a contract test after moving the ledger and before any contract read:
+
+```rust
+restoregate::assert_restore_gate_for(&env, &contract_id)
+    .expect("archived persistent state would fail on-network");
 ```
+
+## Local stand-in address
+
+Local tests and the demo register native contracts. The SDK test host then uses the stand-in address `CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM`. That address is not a deployed contract. The deployed IDs are the testnet IDs above.
+
+## Unfinished / mocked
+
+- Persistent expiry runs on the local test host. Testnet `min_persistent_ttl` is 120960 ledgers, about 7 days, so a live persistent entry cannot expire on testnet before this deadline.
+- Tests call `env.mock_all_auths()`.
+- Native `env.register` uses test-host stand-in code, not the deployed Wasm.
+- The Next.js app in `app/` is optional. It is not the judge path.
+- RestoreGate does not submit restore transactions or extend TTL on-chain.
 
 ## Sources
 
-- [State archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival): a transaction whose footprint holds an archived persistent entry, and whose restore list omits it, fails before the contract runs. In a Soroban test, the test host restores that persistent entry automatically.
-- [Test TTL extension](https://developers.stellar.org/docs/build/guides/archival/test-ttl-extension): `get_ttl` on an expired persistent entry restores the entry and returns a fresh TTL. A test that only asserts a persistent value came back passes whatever the extension logic does.
-- [Resource limits and fees](https://developers.stellar.org/docs/networks/resource-limits-fees): how to read current network TTL settings.
-- Live testnet settings: `stellar network settings --network testnet`, recorded in `evidence/testnet-settings.json`.
+- [State archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)
+- [Test TTL extension](https://developers.stellar.org/docs/build/guides/archival/test-ttl-extension)

@@ -1,22 +1,12 @@
-use crate::{advance_ledger, scan, set_testnet_ttl_defaults, DemoReport, DemoStep, ScanReport, VaultDemo};
+use crate::{
+    advance_ledger, scan_contract, set_testnet_ttl_defaults, DemoReport, DemoStep, VaultDemo,
+};
 use soroban_sdk::{
     testutils::{storage::Persistent as _, Address as _, Ledger as _},
     Address, Env,
 };
 use vault_buggy::{VaultBuggy, VaultBuggyClient};
 use vault_fixed::{VaultFixed, VaultFixedClient};
-
-fn vault_scan(env: &Env, contract: &Address) -> ScanReport {
-    let mut report = scan(env);
-    let id = contract.to_string().to_string();
-    report.entries.retain(|entry| {
-        entry.kind == "code" || entry.contract.as_deref() == Some(id.as_str())
-    });
-    report.archived_persistent_or_instance.retain(|entry| {
-        entry.kind == "code" || entry.contract.as_deref() == Some(id.as_str())
-    });
-    report
-}
 
 fn keep_instance_alive(env: &Env, contract: &Address) {
     env.as_contract(contract, || {
@@ -46,7 +36,7 @@ fn run_buggy() -> VaultDemo {
     });
 
     advance_ledger(&env, ttl_before + 1);
-    let scan_before_call = vault_scan(&env, &contract_id);
+    let scan_before_call = scan_contract(&env, &contract_id);
 
     // Naive assertion: the withdraw returns the remaining shares.
     // On the test host this succeeds because the expired entry is restored.
@@ -59,9 +49,7 @@ fn run_buggy() -> VaultDemo {
             .get_ttl(&vault_buggy::DataKey::Shares(user.clone()))
     });
 
-    let restoregate_passed = scan_before_call
-        .archived_persistent_or_instance
-        .is_empty();
+    let restoregate_passed = scan_before_call.archived_persistent_or_instance.is_empty();
 
     VaultDemo {
         vault: "vault-buggy".into(),
@@ -93,9 +81,9 @@ fn run_buggy() -> VaultDemo {
             },
             DemoStep {
                 name: "get_ttl after the naive call".into(),
-                passed: true,
+                passed: false,
                 detail: format!(
-                    "TTL now {ttl_after}: the read restored the entry and hid the expiry"
+                    "trap: TTL now {ttl_after}: the read restored the entry and hid the expiry"
                 ),
             },
         ],
@@ -125,12 +113,10 @@ fn run_fixed() -> VaultDemo {
 
     // Same ledger jump that expired the buggy vault.
     advance_ledger(&env, 120_960);
-    let scan_before_call = vault_scan(&env, &contract_id);
+    let scan_before_call = scan_contract(&env, &contract_id);
     let remaining = client.withdraw(&user, &400);
     let naive_test_passed = remaining == 600 && deposited == 1_000;
-    let restoregate_passed = scan_before_call
-        .archived_persistent_or_instance
-        .is_empty();
+    let restoregate_passed = scan_before_call.archived_persistent_or_instance.is_empty();
 
     VaultDemo {
         vault: "vault-fixed".into(),

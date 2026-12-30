@@ -12,8 +12,8 @@
 use serde::{Deserialize, Serialize};
 use soroban_sdk::{
     testutils::Ledger as _,
-    xdr::{ContractDataDurability, LedgerEntryData, LedgerKey, ScVal},
-    Env,
+    xdr::{ContractDataDurability, ContractExecutable, Hash, LedgerEntryData, LedgerKey, ScVal},
+    Address, Env,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,19 +86,34 @@ fn classify(key: &LedgerKey, entry: &LedgerEntryData) -> (String, Option<String>
     }
 }
 
-/// Scan stored entries and mark persistent, instance, and code entries whose
-/// `live_until` is strictly less than the current ledger as archived.
-///
-/// An entry is live through its `live_until` ledger, inclusive.
-pub fn scan(env: &Env) -> ScanReport {
+fn is_archivable(entry: &EntryReport) -> bool {
+    entry.kind == "instance"
+        || entry.kind == "code"
+        || entry.durability.as_deref() == Some("persistent")
+}
+
+fn finish_scan(ledger: u32, entries: Vec<EntryReport>) -> ScanReport {
+    let archived_persistent_or_instance = entries
+        .iter()
+        .filter(|entry| entry.archived && is_archivable(entry))
+        .cloned()
+        .collect();
+    ScanReport {
+        ledger,
+        entries,
+        archived_persistent_or_instance,
+    }
+}
+
+fn scan_entries(env: &Env, keep: impl Fn(&LedgerKey) -> bool) -> ScanReport {
     let ledger = env.ledger().sequence();
-    let stored = env
-        .host()
-        .get_stored_entries()
-        .expect("host storage map");
+    let stored = env.host().get_stored_entries().expect("host storage map");
 
     let mut entries = Vec::new();
     for (key, value) in stored {
+        if !keep(key.as_ref()) {
+            continue;
+        }
         let Some((entry, live_until)) = value else {
             continue;
         };
@@ -106,13 +121,7 @@ pub fn scan(env: &Env) -> ScanReport {
         if kind == "other" {
             continue;
         }
-        let archived = match (durability.as_deref(), live_until) {
-            (Some("temporary"), Some(until)) => ledger > until,
-            (Some("persistent"), Some(until)) => ledger > until,
-            (None, Some(until)) if kind == "code" || kind == "instance" => ledger > until,
-            (_, Some(until)) if kind == "instance" => ledger > until,
-            _ => false,
-        };
+        let archived = live_until.is_some_and(|until| ledger > until);
         entries.push(EntryReport {
             kind,
             contract: contract_id_from_key(key.as_ref()),
@@ -122,22 +131,61 @@ pub fn scan(env: &Env) -> ScanReport {
         });
     }
 
-    let archived_persistent_or_instance = entries
-        .iter()
-        .filter(|e| {
-            e.archived
-                && (e.kind == "instance"
-                    || e.kind == "code"
-                    || e.durability.as_deref() == Some("persistent"))
-        })
-        .cloned()
-        .collect();
+    finish_scan(ledger, entries)
+}
 
-    ScanReport {
-        ledger,
-        entries,
-        archived_persistent_or_instance,
+/// Wasm hash recorded on this contract's instance entry, if the instance is a
+/// Wasm contract. Native test registrations still store a stand-in Wasm hash.
+fn contract_wasm_hash(env: &Env, contract_id: &str) -> Option<Hash> {
+    let stored = env.host().get_stored_entries().expect("host storage map");
+
+    for (key, value) in stored {
+        let LedgerKey::ContractData(data) = key.as_ref() else {
+            continue;
+        };
+        if format!("{}", data.contract) != contract_id {
+            continue;
+        }
+        if data.key != ScVal::LedgerKeyContractInstance {
+            continue;
+        }
+        let Some((entry, _)) = value else {
+            continue;
+        };
+        let LedgerEntryData::ContractData(body) = &entry.data else {
+            continue;
+        };
+        if let ScVal::ContractInstance(instance) = &body.val {
+            if let ContractExecutable::Wasm(hash) = &instance.executable {
+                return Some(hash.clone());
+            }
+        }
     }
+    None
+}
+
+/// Scan stored entries and mark persistent, instance, and code entries whose
+/// `live_until` is strictly less than the current ledger as archived.
+///
+/// An entry is live through its `live_until` ledger, inclusive.
+/// This read does not restore archived entries.
+pub fn scan(env: &Env) -> ScanReport {
+    scan_entries(env, |_| true)
+}
+
+/// Scan only the instance, code, and data entries that belong to `contract`.
+///
+/// Code entries are keyed by Wasm hash, not contract ID. This keeps the code
+/// whose hash matches the contract instance, and drops every other contract's
+/// code.
+pub fn scan_contract(env: &Env, contract: &Address) -> ScanReport {
+    let id = contract.to_string().to_string();
+    let wasm_hash = contract_wasm_hash(env, &id);
+    scan_entries(env, |key| match key {
+        LedgerKey::ContractData(data) => format!("{}", data.contract) == id,
+        LedgerKey::ContractCode(code) => wasm_hash.as_ref() == Some(&code.hash),
+        _ => false,
+    })
 }
 
 /// Network restore-list rule: if any persistent, instance, or code entry is
@@ -150,6 +198,46 @@ pub fn assert_restore_gate(env: &Env) -> Result<ScanReport, ScanReport> {
         Ok(report)
     } else {
         Err(report)
+    }
+}
+
+/// Same as [`assert_restore_gate`], limited to one contract's entries.
+pub fn assert_restore_gate_for(env: &Env, contract: &Address) -> Result<ScanReport, ScanReport> {
+    let report = scan_contract(env, contract);
+    if report.archived_persistent_or_instance.is_empty() {
+        Ok(report)
+    } else {
+        Err(report)
+    }
+}
+
+impl core::fmt::Display for ScanReport {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.archived_persistent_or_instance.is_empty() {
+            write!(
+                f,
+                "ledger {}: no archived persistent, instance, or code entries",
+                self.ledger
+            )
+        } else {
+            writeln!(
+                f,
+                "ledger {}: {} archived persistent, instance, or code entries",
+                self.ledger,
+                self.archived_persistent_or_instance.len()
+            )?;
+            for entry in &self.archived_persistent_or_instance {
+                writeln!(
+                    f,
+                    "  {} {} live_until={:?} contract={:?}",
+                    entry.kind,
+                    entry.durability.as_deref().unwrap_or("-"),
+                    entry.live_until,
+                    entry.contract
+                )?;
+            }
+            Ok(())
+        }
     }
 }
 

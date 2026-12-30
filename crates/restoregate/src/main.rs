@@ -19,6 +19,10 @@ fn main() -> ExitCode {
             }
             "--help" | "-h" => {
                 println!("restoregate demo [--out report.json]");
+                println!("Runs the local false-pass demo and exits 0 only when:");
+                println!("  - the naive withdraw still succeeds after persistent expiry");
+                println!("  - RestoreGate fails that archived share entry");
+                println!("  - the fixed vault stays live across the same ledger jump");
                 return ExitCode::SUCCESS;
             }
             other => {

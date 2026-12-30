@@ -66,8 +66,8 @@
       },
       {
         "name": "get_ttl after the naive call",
-        "passed": true,
-        "detail": "TTL now 120959: the read restored the entry and hid the expiry"
+        "passed": false,
+        "detail": "trap: TTL now 120959: the read restored the entry and hid the expiry"
       }
     ]
   },
