@@ -1,0 +1,12 @@
+target/
+node_modules/
+.next/
+out/
+.env
+.env.local
+*.wasm
+.DS_Store
+app/.next/
+app/node_modules/
+evidence/*.secret
+.stellar/

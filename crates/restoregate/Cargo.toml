@@ -1,0 +1,24 @@
+[package]
+name = "restoregate"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Fail Soroban tests when archived persistent state would be rejected on-network"
+
+[lib]
+name = "restoregate"
+path = "src/lib.rs"
+
+[[bin]]
+name = "restoregate"
+path = "src/main.rs"
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+vault-buggy = { path = "../../contracts/vault-buggy" }
+vault-fixed = { path = "../../contracts/vault-fixed" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

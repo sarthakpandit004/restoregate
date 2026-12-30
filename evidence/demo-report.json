@@ -1,0 +1,130 @@
+{
+  "title": "RestoreGate false-pass demo",
+  "network_rule": "An archived persistent or instance entry is restored only when the transaction lists it. Otherwise the transaction fails before the contract runs.",
+  "test_host_rule": "The SDK test host restores an expired persistent entry when the next call touches it. A test that only checks the return value still passes.",
+  "buggy": {
+    "vault": "vault-buggy",
+    "naive_test_passed": true,
+    "restoregate_passed": false,
+    "shares_after_naive_withdraw": 600,
+    "ttl_after_naive_withdraw": 120959,
+    "scan_before_call": {
+      "ledger": 1120960,
+      "entries": [
+        {
+          "kind": "contract_data",
+          "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+          "durability": "persistent",
+          "live_until": 1120959,
+          "archived": true
+        },
+        {
+          "kind": "instance",
+          "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+          "durability": "persistent",
+          "live_until": 1250000,
+          "archived": false
+        },
+        {
+          "kind": "code",
+          "contract": null,
+          "durability": null,
+          "live_until": 1250000,
+          "archived": false
+        }
+      ],
+      "archived_persistent_or_instance": [
+        {
+          "kind": "contract_data",
+          "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+          "durability": "persistent",
+          "live_until": 1120959,
+          "archived": true
+        }
+      ]
+    },
+    "steps": [
+      {
+        "name": "deposit 1000",
+        "passed": true,
+        "detail": "shares after deposit: 1000"
+      },
+      {
+        "name": "advance ledger past share TTL",
+        "passed": true,
+        "detail": "share TTL before the move: 120959 ledgers"
+      },
+      {
+        "name": "naive withdraw assertion",
+        "passed": true,
+        "detail": "withdraw(400) returned 600 on the test host"
+      },
+      {
+        "name": "RestoreGate scan before the call",
+        "passed": false,
+        "detail": "archived persistent share entry detected without restoring it"
+      },
+      {
+        "name": "get_ttl after the naive call",
+        "passed": true,
+        "detail": "TTL now 120959: the read restored the entry and hid the expiry"
+      }
+    ]
+  },
+  "fixed": {
+    "vault": "vault-fixed",
+    "naive_test_passed": true,
+    "restoregate_passed": true,
+    "shares_after_naive_withdraw": 600,
+    "ttl_after_naive_withdraw": 1952640,
+    "scan_before_call": {
+      "ledger": 1120960,
+      "entries": [
+        {
+          "kind": "contract_data",
+          "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+          "durability": "persistent",
+          "live_until": 3073600,
+          "archived": false
+        },
+        {
+          "kind": "instance",
+          "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+          "durability": "persistent",
+          "live_until": 3073600,
+          "archived": false
+        },
+        {
+          "kind": "code",
+          "contract": null,
+          "durability": null,
+          "live_until": 3073600,
+          "archived": false
+        }
+      ],
+      "archived_persistent_or_instance": []
+    },
+    "steps": [
+      {
+        "name": "deposit 1000 and extend TTL",
+        "passed": true,
+        "detail": "share TTL after deposit: 2073600 ledgers"
+      },
+      {
+        "name": "advance the same 120960 ledgers",
+        "passed": true,
+        "detail": "fixed vault still live because deposit extended TTL"
+      },
+      {
+        "name": "naive withdraw assertion",
+        "passed": true,
+        "detail": "withdraw(400) returned 600"
+      },
+      {
+        "name": "RestoreGate scan before the call",
+        "passed": true,
+        "detail": "no archived persistent or instance entries"
+      }
+    ]
+  }
+}
